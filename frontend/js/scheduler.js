@@ -1,4 +1,22 @@
 // static/js/scheduler.js
+
+// 把目录名 (Japanese/Chinese/English) 映射为 GPT-SoVITS 的语言代码
+function langDirToCode(name) {
+    if (!name) return 'zh';
+    if (name === 'Japanese' || name === '日语') return 'ja';
+    if (name === 'English' || name === '英语') return 'en';
+    return 'zh';
+}
+
+// 自动检测要合成的文本语言: 假名 > 汉字 > 字母
+function detectTextLang(text) {
+    if (!text) return 'zh';
+    if (/[\u3040-\u309F\u30A0-\u30FF]/.test(text)) return 'ja'; // 平假名 / 片假名
+    if (/[\u4E00-\u9FFF]/.test(text)) return 'zh';               // 汉字
+    if (/[A-Za-z]/.test(text)) return 'en';
+    return 'zh';
+}
+
 export const TTS_Scheduler = {
     queue: [],
     isRunning: false,
@@ -16,6 +34,10 @@ export const TTS_Scheduler = {
 
         if (status === 'ready') {
             $btn.css('opacity', '');
+            // 通知监听者: 此气泡音频已可播 (覆盖缓存命中 + 新生成两条路径)
+            if (window.TTS_Events && typeof window.TTS_Events.emit === 'function') {
+                window.TTS_Events.emit('audio_ready', { $btn, key: $btn.attr('data-key') });
+            }
         }
     },
 
@@ -181,10 +203,10 @@ export const TTS_Scheduler = {
 
             const params = {
                 text: task.text,
-                text_lang: "zh",
+                text_lang: detectTextLang(task.text),
                 ref_audio_path: ref.path,
                 prompt_text: ref.text,
-                prompt_lang: "zh",
+                prompt_lang: langDirToCode(ref._lang),
                 emotion: task.emotion
             };
             return await window.TTS_API.checkCache(params);
@@ -220,19 +242,22 @@ export const TTS_Scheduler = {
         }
 
         try {
-            const currentLang = settings.default_lang || 'default';
-            let promptLangCode = "zh";
-            if (currentLang === "Japanese" || currentLang === "日语") promptLangCode = "ja";
-            if (currentLang === "English" || currentLang === "英语") promptLangCode = "en";
+            // 跨语言合成: text_lang 跟着要念的文本走, prompt_lang 跟着参考音频走
+            // 这样 "中文文本 + 日语参考音" 也能正常念 (GPT-SoVITS v2+ 支持)
+            const textLangCode = detectTextLang(text);
+            const promptLangCode = langDirToCode(ref._lang || settings.default_lang);
 
             const params = {
                 text: text,
-                text_lang: promptLangCode,
+                text_lang: textLangCode,
                 ref_audio_path: ref.path,
                 prompt_text: ref.text,
                 prompt_lang: promptLangCode,
                 emotion: emotion
             };
+            console.log(`[TTS] 合成参数: text_lang=${textLangCode} prompt_lang=${promptLangCode} text="${text.slice(0,20)}..."`);
+            console.log(`[TTS] 角色=${task.charName || '?'}  权重 GPT=${modelConfig?.gpt_path || '?'}  SoVITS=${modelConfig?.sovits_path || '?'}`);
+            console.log(`[TTS] 参考音=${ref.path}  prompt_text="${(ref.text || '').slice(0,30)}"`);
 
             const { blob, filename } = await window.TTS_API.generateAudio(params);
             if (filename) {
@@ -278,7 +303,10 @@ export const TTS_Scheduler = {
         if (matchedRefs.length === 0) matchedRefs = targetRefs.filter(r => r.emotion === 'default');
         if (matchedRefs.length === 0) matchedRefs = targetRefs;
 
-        return matchedRefs[Math.floor(Math.random() * matchedRefs.length)];
+        const picked = matchedRefs[Math.floor(Math.random() * matchedRefs.length)];
+        // 把这个 ref 来自哪个语言目录的信息附上去, 后面合成时给 prompt_lang 用
+        // 保持是新对象避免污染 modelConfig.languages 共享数组里的引用
+        return picked ? { ...picked, _lang: currentLang } : null;
     },
 
     init() {

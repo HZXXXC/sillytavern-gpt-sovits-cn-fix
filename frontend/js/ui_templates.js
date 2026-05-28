@@ -27,6 +27,14 @@ export function getDashboardHTML(data) {
                             <span class="tts-switch-label">预加载模型(自动生成,建议开启)</span>
                             <input type="checkbox" id="tts-toggle-auto" class="tts-toggle" ${settings.auto_generate ? 'checked' : ''}>
                         </label>
+                        <label class="tts-switch-row">
+                            <span class="tts-switch-label">AI 回复后自动连播 (按顺序)</span>
+                            <input type="checkbox" id="tts-toggle-autoplay" class="tts-toggle" ${settings.auto_play ? 'checked' : ''}>
+                        </label>
+                        <label class="tts-switch-row">
+                            <span class="tts-switch-label">自动识别引号「」""为对白 (无需 AI 加标签)</span>
+                            <input type="checkbox" id="tts-toggle-autoquote" class="tts-toggle" ${settings.auto_quote_to_voice ? 'checked' : ''}>
+                        </label>
                     </div>
 
                     <div class="tts-card">

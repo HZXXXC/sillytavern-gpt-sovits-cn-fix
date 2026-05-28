@@ -28,8 +28,29 @@ const lsConfig = localStorage.getItem('tts_plugin_remote_config');
 let remoteConfig = lsConfig ? JSON.parse(lsConfig) : { useRemote: false, ip: "" };
 let apiHost = "127.0.0.1";
 
+// 清洗用户填的 IP 字段, 防御类似 "http://127.0.0.1:3000/" 这种粘贴整个 URL 的情况
+function sanitizeApiHost(raw) {
+    if (!raw) return "";
+    let s = String(raw).trim();
+    s = s.replace(/^https?:\/\//i, "");   // 去掉协议
+    s = s.replace(/\/.*$/, "");             // 去掉路径
+    s = s.replace(/:\d+$/, "");             // 去掉端口 (Manager 固定 3000, 后面会自己加)
+    return s;
+}
+
 if (remoteConfig.useRemote && remoteConfig.ip) {
-    apiHost = remoteConfig.ip;
+    const cleaned = sanitizeApiHost(remoteConfig.ip);
+    if (cleaned) {
+        apiHost = cleaned;
+        // 如果用户填了脏数据, 顺手把存储里的也清干净, 下次配置面板显示也是干净的
+        if (cleaned !== remoteConfig.ip) {
+            try {
+                localStorage.setItem('tts_plugin_remote_config',
+                    JSON.stringify({ ...remoteConfig, ip: cleaned }));
+                console.warn('[TTS] 已自动清洗远程 IP 字段:', remoteConfig.ip, '->', cleaned);
+            } catch (_) {}
+        }
+    }
 } else {
     const current = window.location.hostname;
     // 正则匹配：192.168.x.x / 10.x.x.x / 172.16-31.x.x / IPv6
@@ -84,9 +105,29 @@ function initPlugin() {
     TTS_API.init(MANAGER_API);
     TTS_State.init();
     TTS_State.CACHE.API_URL = MANAGER_API; // 保存 API URL 供其他模块使用
+
+    // 从 localStorage 恢复纯前端开关 (不依赖后端 schema)
+    try {
+        const persistedAutoPlay = localStorage.getItem('tts_auto_play');
+        if (persistedAutoPlay !== null) {
+            TTS_State.CACHE.settings.auto_play = persistedAutoPlay === '1';
+        }
+        const persistedAutoQuote = localStorage.getItem('tts_auto_quote_to_voice');
+        if (persistedAutoQuote !== null) {
+            TTS_State.CACHE.settings.auto_quote_to_voice = persistedAutoQuote === '1';
+        }
+    } catch (_) {}
+
     if (TTS_Parser.init) TTS_Parser.init();
     if (TTS_Events.init) TTS_Events.init();
     if (TTS_Scheduler.init) TTS_Scheduler.init();
+
+    // 如果 auto_play 是开的, 把页面上已有的历史气泡都标记为"已听过"
+    // 否则刷新一次会从最早一句开始全部重播
+    if (TTS_State.CACHE.settings.auto_play && TTS_Events.markAllExistingAsPlayed) {
+        // 延迟一下让 Parser 先扫一遍把 bubble 渲染出来
+        setTimeout(() => TTS_Events.markAllExistingAsPlayed(), 1500);
+    }
 
     // 3. 建立局部引用
     const CACHE = TTS_State.CACHE;
@@ -230,6 +271,50 @@ function initPlugin() {
         } catch (e) { }
     }
 
+    async function toggleAutoPlay(checked) {
+        CACHE.settings.auto_play = checked;
+        // 这个开关只前端用, 不打扰 Manager 后端 (避免改后端 schema)
+        try { localStorage.setItem('tts_auto_play', checked ? '1' : '0'); } catch (_) {}
+
+        if (checked) {
+            // 开启时把现存所有气泡视作"已经听过", 只播之后新出的
+            if (TTS_Events.markAllExistingAsPlayed) TTS_Events.markAllExistingAsPlayed();
+            // 立刻试一次, 防止用户开关时刚好有就绪气泡
+            if (TTS_Events.tryAutoPlayNext) TTS_Events.tryAutoPlayNext();
+        } else {
+            // 关闭时把当前正在播的(如果是自动播的)停掉; 用户手动播的不动
+            console.log('[AutoPlay] 已关闭');
+        }
+    }
+
+    async function toggleAutoQuote(checked) {
+        CACHE.settings.auto_quote_to_voice = checked;
+        try { localStorage.setItem('tts_auto_quote_to_voice', checked ? '1' : '0'); } catch (_) {}
+
+        if (checked) {
+            console.log('[AutoQuote] 已开启, 立刻扫描现有消息中的引号对白...');
+            if (TTS_Parser && TTS_Parser.scan) TTS_Parser.scan();
+            // 调度所有消息里 waiting 状态的气泡 (默认 scanAndSchedule 只扫最后一条消息, 这里全调度)
+            setTimeout(() => {
+                let scheduled = 0;
+                $('.voice-bubble[data-status="waiting"]').each((_, btn) => {
+                    const $b = $(btn);
+                    const charName = $b.data('voice-name');
+                    if (CACHE.mappings && CACHE.mappings[charName]) {
+                        Scheduler.addToQueue($b);
+                        scheduled++;
+                    }
+                });
+                if (scheduled > 0) {
+                    console.log(`[AutoQuote] 已加入队列: ${scheduled} 条`);
+                    Scheduler.run();
+                }
+            }, 300);
+        } else {
+            console.log('[AutoQuote] 已关闭, 已生成的气泡不会消失 (保留缓存); 后续新消息不再自动包');
+        }
+    }
+
     async function changeBubbleStyle(styleName) {
         console.log("🎨 正在切换风格为:", styleName);
 
@@ -270,7 +355,7 @@ function initPlugin() {
             CACHE: CACHE,
             API_URL: MANAGER_API,
             Utils: TTS_Utils,
-            Callbacks: { refreshData, saveSettings, toggleMasterSwitch, toggleAutoGenerate, changeBubbleStyle }
+            Callbacks: { refreshData, saveSettings, toggleMasterSwitch, toggleAutoGenerate, toggleAutoPlay, toggleAutoQuote, changeBubbleStyle }
         }, false);
     }
 

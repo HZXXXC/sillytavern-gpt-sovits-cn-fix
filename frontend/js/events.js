@@ -55,7 +55,220 @@ export const TTS_Events = {
         this.bindClickEvents();
         this.bindMessageEvents();
         this.bindMenuEvents();
+        this.initAutoPlay();
+        this.initManualPlayButton();
         console.log("✅[Events] 事件监听器已加载");
+    },
+
+    // ============ 自动连播 (按 DOM 顺序续播新出现的语音气泡) ============
+    _autoPlayInited: false,
+    _autoPlayedKeys: new Set(),
+
+    initAutoPlay() {
+        if (this._autoPlayInited) return;
+        this._autoPlayInited = true;
+        // 任意气泡变 ready 都尝试一次续播 (覆盖缓存命中 + 新生成两条路径)
+        this.on('audio_ready', () => {
+            // 略延迟, 给同一帧内可能并发就绪的多个气泡一个稳定的 DOM 顺序
+            setTimeout(() => this.tryAutoPlayNext(), 50);
+        });
+    },
+
+    isAutoPlayEnabled() {
+        const s = window.TTS_State && window.TTS_State.CACHE && window.TTS_State.CACHE.settings;
+        return !!(s && s.auto_play);
+    },
+
+    /**
+     * 把当前页面上所有已存在的气泡标记为"已播过"
+     * 防止用户开开关或刷新后, 把整段历史从头朗读一遍
+     */
+    markAllExistingAsPlayed() {
+        const before = this._autoPlayedKeys.size;
+        $('.voice-bubble').each((_, el) => {
+            const k = $(el).attr('data-key');
+            if (k) this._autoPlayedKeys.add(k);
+        });
+        console.log(`[AutoPlay] 历史气泡已忽略 (${before} -> ${this._autoPlayedKeys.size})`);
+    },
+
+    /**
+     * 在 DOM 顺序中找下一个该播的气泡
+     * - 跳过已播过的
+     * - 跳过 waiting 状态 (waiting = 没被调度过, 永远不会就绪, 不能阻塞)
+     * - 遇到 loading/queued/generating 才阻塞 (这些会就绪, 等它即可保持顺序)
+     */
+    findNextAutoPlayBubble() {
+        const all = document.querySelectorAll('.voice-bubble');
+        for (const el of all) {
+            const $b = $(el);
+            const k = $b.attr('data-key');
+            if (!k || this._autoPlayedKeys.has(k)) continue;
+            const status = $b.attr('data-status');
+            if (status === 'ready') {
+                const url = $b.attr('data-audio-url') || $b.data('audio-url');
+                if (url) return { $b, key: k, url };
+                // ready 但没 url, 视为异常, 跳过别阻塞
+                this._autoPlayedKeys.add(k);
+                continue;
+            }
+            // 真在生成中 -> 阻塞等它, 保证按顺序播
+            if (status === 'loading' || status === 'queued' || status === 'generating') {
+                return null;
+            }
+            // waiting / error / 其他: 跳过, 不影响后续 ready 气泡的播放
+            // (waiting 一般是历史消息没被调度, 不会自然变 ready)
+            // 不加入 _autoPlayedKeys, 这样后面 schedule 完成它真就绪后还能被发现
+        }
+        return null;
+    },
+
+    /**
+     * 公开方法: 重置自动播放屏蔽集 (供 console / 其他模块调用)
+     * 调用后所有未播过状态都会被重置, ▶念 / 自动连播 会重新考虑所有 ready 气泡
+     */
+    resetAutoPlayMemory() {
+        const n = this._autoPlayedKeys.size;
+        this._autoPlayedKeys.clear();
+        this._refreshManualPlayBadge();
+        console.log(`[AutoPlay] 屏蔽集已清空 (释放 ${n} 条)`);
+    },
+
+    tryAutoPlayNext() {
+        if (!this.isAutoPlayEnabled()) return;
+        if (currentAudio) return; // 用户在听 / 自己在播, 别打断
+
+        const next = this.findNextAutoPlayBubble();
+        if (!next) return;
+
+        this._autoPlayedKeys.add(next.key);
+        // 复用 playAudio 的视觉动画 + currentAudio 锁
+        this.playAudio(next.key, next.url);
+
+        // 给当前 audio 叠加一个 ended 钩子用来续播
+        // 注意: 用户中途点别的气泡会触发 currentAudio.pause(), 不会触发 ended, 所以不会乱续播
+        if (currentAudio) {
+            currentAudio.addEventListener('ended', () => {
+                setTimeout(() => this.tryAutoPlayNext(), 80);
+            }, { once: true });
+        }
+        this._refreshManualPlayBadge();
+    },
+
+    /**
+     * 手动强制播下一条 (无视 auto_play 开关; 用户点击 = 用户手势, 解除浏览器自动播放策略)
+     * 播完后自动续下一条 (链式), 直到点了暂停或没有可播为止
+     */
+    forcePlayNext() {
+        const next = this.findNextAutoPlayBubble();
+        if (!next) {
+            console.log('[ManualPlay] 没有未播过的就绪气泡');
+            return false;
+        }
+        this._autoPlayedKeys.add(next.key);
+        this.playAudio(next.key, next.url);
+
+        if (currentAudio) {
+            currentAudio.addEventListener('ended', () => {
+                setTimeout(() => this.forcePlayNext(), 80);
+            }, { once: true });
+        }
+        this._refreshManualPlayBadge();
+        return true;
+    },
+
+    getUnreadCount() {
+        let n = 0;
+        document.querySelectorAll('.voice-bubble[data-status="ready"]').forEach(el => {
+            const k = el.getAttribute('data-key');
+            if (k && !this._autoPlayedKeys.has(k)) n++;
+        });
+        return n;
+    },
+
+    _refreshManualPlayBadge() {
+        const $btn = $('#tts-manual-play-btn');
+        if (!$btn.length) return;
+        const n = this.getUnreadCount();
+        $btn.find('.tts-mp-count').text(n);
+        $btn.toggleClass('has-unread', n > 0);
+    },
+
+    initManualPlayButton() {
+        if ($('#tts-manual-play-btn').length) return;
+
+        // 注入按钮 (固定屏幕底部居中, 和心率 / TTS 配置浮动按钮分开避免挤)
+        $('body').append(`
+            <div id="tts-manual-play-btn" title="点一下顺序播放当前对话里下一条还没听过的语音">
+                <span class="tts-mp-icon">▶</span>
+                <span class="tts-mp-text">念</span>
+                <span class="tts-mp-count">0</span>
+            </div>
+        `);
+
+        // 内联 CSS, 不依赖后端 style.css 加载
+        if (!document.getElementById('tts-manual-play-style')) {
+            $('head').append(`
+                <style id="tts-manual-play-style">
+                    #tts-manual-play-btn {
+                        position: fixed;
+                        right: 20px;
+                        bottom: 80px;
+                        z-index: 99998;
+                        padding: 10px 16px;
+                        border-radius: 24px;
+                        background: linear-gradient(135deg, #8B5CF6 0%, #EC4899 100%);
+                        color: #fff;
+                        font-size: 14px;
+                        font-weight: 600;
+                        cursor: pointer;
+                        user-select: none;
+                        box-shadow: 0 4px 14px rgba(139, 92, 246, 0.45);
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 6px;
+                        transition: transform 0.12s ease, box-shadow 0.18s ease, opacity 0.18s ease;
+                        opacity: 0.6;
+                    }
+                    #tts-manual-play-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(139, 92, 246, 0.6); opacity: 1; }
+                    #tts-manual-play-btn:active { transform: translateY(0); }
+                    #tts-manual-play-btn.has-unread { opacity: 1; animation: ttsMpPulse 1.6s ease-in-out infinite; }
+                    #tts-manual-play-btn .tts-mp-icon { font-size: 11px; }
+                    #tts-manual-play-btn .tts-mp-count {
+                        background: rgba(255, 255, 255, 0.28);
+                        padding: 1px 8px;
+                        border-radius: 10px;
+                        font-size: 12px;
+                        min-width: 18px;
+                        text-align: center;
+                    }
+                    @keyframes ttsMpPulse {
+                        0%,100% { box-shadow: 0 4px 14px rgba(139, 92, 246, 0.45); }
+                        50%     { box-shadow: 0 4px 20px rgba(236, 72, 153, 0.7); }
+                    }
+                </style>
+            `);
+        }
+
+        // 点击 = 强制播下一条 (用户手势, 解锁自动播放策略)
+        $(document).off('click.ttsManualPlay').on('click.ttsManualPlay', '#tts-manual-play-btn', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const ok = this.forcePlayNext();
+            if (!ok) {
+                // 没有可播的, 抖一下让用户感知
+                $('#tts-manual-play-btn').css('transform', 'translateX(3px)');
+                setTimeout(() => $('#tts-manual-play-btn').css('transform', ''), 80);
+            }
+        });
+
+        // 监听 audio_ready, 让红点数字实时更新
+        this.on('audio_ready', () => this._refreshManualPlayBadge());
+
+        // 兜底: 每 2 秒刷一次 (DOM 增删 / 用户在不同 chat 切换时)
+        setInterval(() => this._refreshManualPlayBadge(), 2000);
+
+        console.log('[ManualPlay] ▶念 浮动按钮已注入');
     },
 
     playAudio(key, audioUrl) {

@@ -1,10 +1,12 @@
 {
-    "name": "GPT-SoVITS Connector",
-    "display_name": "GPT-SoVITS TTS Support",
-    "version": "2.0.6",
-    "author": "haide-D",
-    "description": "Adds deep integration for GPT-SoVITS with voice bubbles, auto-switching models, and audio caching.",
-    "loading_location": "before_body",
+    "display_name": "GPT-SoVITS TTS (haide-D)",
+    "loading_order": 5,
+    "requires": [],
+    "optional": [],
     "js": "index.js",
-    "css": ""
+    "css": "",
+    "author": "haide-D",
+    "version": "2.0.6",
+    "homePage": "https://github.com/haide-D/SillyTavern-GPT-SoVITS",
+    "description": "深度集成 GPT-SoVITS: 微信式语音气泡, 按角色自动切换模型, MD5 缓存, 12 种气泡风格。需要 haide-D Middleware (http://localhost:3000) + GPT-SoVITS API (http://127.0.0.1:9880) 已经在跑。"
 }

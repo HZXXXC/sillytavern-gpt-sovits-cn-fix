@@ -66,6 +66,8 @@ export const TTS_UI = window.TTS_UI;
 
         $('#tts-master-switch').change(function () { CTX.Callbacks.toggleMasterSwitch($(this).is(':checked')); });
         $('#tts-toggle-auto').change(function () { CTX.Callbacks.toggleAutoGenerate($(this).is(':checked')); });
+        $('#tts-toggle-autoplay').change(function () { CTX.Callbacks.toggleAutoPlay && CTX.Callbacks.toggleAutoPlay($(this).is(':checked')); });
+        $('#tts-toggle-autoquote').change(function () { CTX.Callbacks.toggleAutoQuote && CTX.Callbacks.toggleAutoQuote($(this).is(':checked')); });
 
         $('#tts-lang-select').val(CTX.CACHE.settings.default_lang || 'default');
         $('#tts-lang-select').change(async function () {

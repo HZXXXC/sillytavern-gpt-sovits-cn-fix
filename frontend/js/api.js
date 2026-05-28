@@ -100,7 +100,8 @@ export const TTS_API = {
     },
 
     async switchWeights(endpoint, path) {
-        const res = await fetch(this._url(`/${endpoint}?weights_path=${path}`));
+        // 必须 encode: 路径含中文 / 反斜杠 / 空格时不 encode 会被 URL 截断, 导致 GPT-SoVITS 加载到默认底模
+        const res = await fetch(this._url(`/${endpoint}?weights_path=${encodeURIComponent(path)}`));
 
         if (!res.ok) {
             // 尝试解析后端返回的详细错误信息

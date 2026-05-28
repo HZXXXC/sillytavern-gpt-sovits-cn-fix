@@ -7,7 +7,9 @@ export const TTS_State = {
         settings: {
             auto_generate: true,
             enabled: true,
-            iframe_mode: false // 显式初始化
+            iframe_mode: false,         // 显式初始化
+            auto_play: false,           // AI 回复后是否按 DOM 顺序自动连播气泡
+            auto_quote_to_voice: false  // 自动把 AI 文中的「」/""引号包起来的话当对白生成语音
         },
         audioMemory: {},
         pendingTasks: new Set(),

@@ -1,4 +1,5 @@
 import os
+import re
 import wave
 from config import load_json, save_json, MAX_CACHE_SIZE_MB
 
@@ -87,9 +88,20 @@ def scan_audio_files(directory):
             # 正常音频,添加到列表
             name = os.path.splitext(f)[0]
             parts = name.split('_', 1) if "_" in name else ["default", name]
+            ref_text = parts[1]
+
+            # 校验 prompt_text 是否像真正的台词文字 (含 CJK 假名/汉字 / 至少 5 个字母)
+            # 否则 GPT-SoVITS 拿到错的 prompt_text 会跟参考音对不齐, 出来声音崩坏 (常见: 变性别)
+            has_cjk = bool(re.search(r"[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff\uac00-\ud7af]", ref_text))
+            has_letters = bool(re.search(r"[a-zA-Z]{5,}", ref_text))
+            if not has_cjk and not has_letters:
+                warnings.append(f"⚠️ 文件名缺台词 (跳过): {f}")
+                print(f"⚠️ 跳过 (文件名 '_{ref_text}' 不像台词, 不是 '情绪_台词.wav' 命名规范): {f}")
+                continue
+
             refs.append({
-                "emotion": parts[0], 
-                "text": parts[1], 
+                "emotion": parts[0],
+                "text": ref_text,
                 "path": full_path,
                 "duration": duration
             })

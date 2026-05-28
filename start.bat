@@ -4,6 +4,10 @@ cd /d "%~dp0"
 chcp 65001 >nul
 title SillyTavern GPT-SoVITS Launcher
 
+:: 让 Python 的 print 用 UTF-8 输出, 避免代码里的 emoji (例如 ✅) 在 GBK 控制台炸掉
+set "PYTHONIOENCODING=utf-8"
+set "PYTHONUTF8=1"
+
 echo [INFO] Starting up...
 echo [INFO] Current path: %cd%
 

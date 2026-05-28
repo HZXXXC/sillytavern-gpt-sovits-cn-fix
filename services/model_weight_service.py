@@ -12,12 +12,67 @@
 
 import os
 import glob
+import shutil
 import asyncio
 import requests
 from typing import Optional, Dict
 from contextlib import asynccontextmanager
 
 from config import load_json, SETTINGS_FILE, get_current_dirs, get_sovits_host
+
+
+# === ASCII 路径净化 (绕过 PyTorch on Windows 处理含 Unicode 路径 .pth 的 [Errno 22] bug) ===
+# GPT-SoVITS 的 SoVITS 部分用 torch.load(), 在 Windows 下对路径里某些 Unicode 字符敏感
+# 解决: 检测到非 ASCII 路径时, 复制文件到一个纯 ASCII 缓存目录, 用那份调 API
+# 注意: 不能用 %TEMP% (用户名含中文时该路径自身就非 ASCII)
+# 选 ASCII 缓存根: 优先用模型所在驱动器, 退到 C:\ProgramData (该路径必为 ASCII)
+def _resolve_ascii_cache_root():
+    candidates = [r"G:\tts_ascii_cache", r"C:\ProgramData\tts_ascii_cache"]
+    for root in candidates:
+        try:
+            os.makedirs(root, exist_ok=True)
+            # 验证 root 自身不含非 ASCII (防御 ProgramData 被改名等极端情况)
+            root.encode('ascii')
+            return root
+        except (OSError, UnicodeEncodeError):
+            continue
+    # 兜底: 总能在工作目录的子目录, 不保证 ASCII 但比 TEMP 强
+    return os.path.abspath("./tts_ascii_cache")
+
+_ASCII_WEIGHT_CACHE_DIR = _resolve_ascii_cache_root()
+print(f"[ModelWeightService] ASCII 权重缓存目录: {_ASCII_WEIGHT_CACHE_DIR}")
+
+def _path_is_ascii(p: str) -> bool:
+    try:
+        p.encode('ascii')
+        return True
+    except (UnicodeEncodeError, AttributeError):
+        return False
+
+def _ensure_ascii_path(weights_path: str) -> str:
+    """如果路径含非 ASCII 字符, 复制到 ASCII 缓存目录, 返回新路径; 否则原路返回"""
+    if _path_is_ascii(weights_path):
+        return weights_path
+    if not os.path.exists(weights_path):
+        return weights_path  # 让上层正常报"不存在"
+
+    os.makedirs(_ASCII_WEIGHT_CACHE_DIR, exist_ok=True)
+    # 用源文件的修改时间 + 文件大小 + 后缀做缓存键, 保证内容变化时缓存自动失效
+    stat = os.stat(weights_path)
+    ext = os.path.splitext(weights_path)[1] or '.pth'
+    # 简短稳定的缓存名: 时间戳 + 大小
+    cache_name = f"weights_{int(stat.st_mtime)}_{stat.st_size}{ext}"
+    cached = os.path.join(_ASCII_WEIGHT_CACHE_DIR, cache_name)
+
+    if os.path.exists(cached) and os.path.getsize(cached) == stat.st_size:
+        return cached
+
+    print(f"[ASCII Cache] 复制权重到 ASCII 路径 (绕过 Windows PyTorch Unicode bug)")
+    print(f"  源: {weights_path}")
+    print(f"  目标: {cached}")
+    shutil.copyfile(weights_path, cached)
+    print(f"[ASCII Cache] 完成 ({stat.st_size / 1024 / 1024:.1f} MB)")
+    return cached
 
 
 class ModelWeightService:
@@ -220,11 +275,15 @@ class ModelWeightService:
         try:
             sovits_host = get_sovits_host()
             url = f"{sovits_host}/set_gpt_weights"
+            # 路径含中文等非 ASCII 字符 -> 自动复制到 ASCII 缓存目录, 防 Windows PyTorch [Errno 22]
+            actual_path = _ensure_ascii_path(weights_path)
             print(f"[ModelWeightService] 🔄 切换 GPT 权重: {weights_path}")
-            
+            if actual_path != weights_path:
+                print(f"[ModelWeightService] 🔁 实际传给 GPT-SoVITS 的 ASCII 路径: {actual_path}")
+
             resp = requests.get(
                 url,
-                params={"weights_path": weights_path},
+                params={"weights_path": actual_path},
                 timeout=120,
                 proxies={'http': None, 'https': None}
             )
@@ -271,11 +330,14 @@ class ModelWeightService:
         try:
             sovits_host = get_sovits_host()
             url = f"{sovits_host}/set_sovits_weights"
+            actual_path = _ensure_ascii_path(weights_path)
             print(f"[ModelWeightService] 🔄 切换 SoVITS 权重: {weights_path}")
-            
+            if actual_path != weights_path:
+                print(f"[ModelWeightService] 🔁 实际传给 GPT-SoVITS 的 ASCII 路径: {actual_path}")
+
             resp = requests.get(
                 url,
-                params={"weights_path": weights_path},
+                params={"weights_path": actual_path},
                 timeout=120,
                 proxies={'http': None, 'https': None}
             )

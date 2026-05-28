@@ -1,8 +1,53 @@
-# SillyTavern-GPT-SoVITS Middleware
+# SillyTavern-GPT-SoVITS (CN-Fix Fork)
 
-![License](https://img.shields.io/badge/license-MIT-blue) ![Python](https://img.shields.io/badge/python-3.8+-yellow) ![SillyTavern](https://img.shields.io/badge/SillyTavern-Extension-purple)
+![License](https://img.shields.io/badge/license-MIT-blue) ![Python](https://img.shields.io/badge/python-3.8+-yellow) ![SillyTavern](https://img.shields.io/badge/SillyTavern-Extension-purple) ![Fork](https://img.shields.io/badge/fork-haide--D%2FSillyTavern--GPT--SoVITS-orange)
 
-赞助我，支持插件继续开发更多功能：https://afdian.com/a/2742159495abc
+> **这是 [haide-D/SillyTavern-GPT-SoVITS](https://github.com/haide-D/SillyTavern-GPT-SoVITS) 的一个 Fork 版本，主要修复了 Windows 中文路径下的若干踩坑、跨语种合成 (中文文本+日语参考音) 体验和参考音频命名校验。功能不变，原作者全部功能完整保留。**
+>
+> - 上游原版 (推荐先看): [haide-D/SillyTavern-GPT-SoVITS](https://github.com/haide-D/SillyTavern-GPT-SoVITS)
+> - 本 Fork 主要改动: 见 [CHANGES.md](./CHANGES.md)
+> - 法律: 完全继承上游 MIT License (见 LICENSE), 原作者 haide-D 的版权声明保留不动。本人对原作者及 GPT-SoVITS 团队致以最大敬意。
+> - 赞助原作者开发: https://afdian.com/a/2742159495abc
+
+## 适合谁用这个 Fork
+
+如果你遇到下面任一情况, 这个 Fork 可能更顺:
+
+- Windows 用户 + 模型/角色目录路径里**含中文** (常见: `MyCharacters\莉莉丝\...`), 切 SoVITS 权重报 `[Errno 22] Invalid argument`
+- AI 用中文回复, 但你训练的参考音频是日语的, 想**跨语种合成** (中文文本 + 日语参考音色)
+- 想让 AI 输出里的 `「...」` 自动当对白播, **不依赖** `[TTSVoice:角色名]` 标签
+- 想要 AI 一回完, 多句对白**自动按顺序连播**, 不用一句句点
+- 启动时 Python 因为 emoji 打印崩 (`UnicodeEncodeError: 'gbk' codec can't encode character ...`)
+
+如果上面都没踩到, 直接用上游 [haide-D/SillyTavern-GPT-SoVITS](https://github.com/haide-D/SillyTavern-GPT-SoVITS) 即可, 维护更勤。
+
+---
+
+## 相对上游 (haide-D/SillyTavern-GPT-SoVITS) 的优势
+
+> 上游已经是非常完整的 GPT-SoVITS 集成方案 (admin UI、模型管理、12 种气泡风格、智能电话系统、活人感引擎等), 本 Fork **不重新发明轮子**, 只在上游基础上叠加了**让中文/Windows/跨语种用户少踩坑**的若干补丁。
+
+| 维度 | 上游 (haide-D) | 本 Fork (CN-Fix) |
+| :--- | :--- | :--- |
+| **Windows + 中文路径下加载 SoVITS 权重** | ❌ 报 `[Errno 22] Invalid argument`, 切到默认底模, 合成出来不像训练的声音 | ✅ Manager 端自动 ASCII 路径净化, 无感跑通 |
+| **路径里含中文/反斜杠的 URL** | ❌ 部分场景下 `weights_path` 被截断 | ✅ 前端统一 `encodeURIComponent` |
+| **Manager 启动时 Python 打 emoji** | ❌ `UnicodeEncodeError: 'gbk' codec...`, 后端瞬间挂掉 | ✅ `start.bat` 强制 UTF-8 |
+| **跨语种合成 (中文文本 + 日语参考音色)** | ⚠️ 需要手动配 `text_lang` / `prompt_lang`, 配错就出鬼声 | ✅ 自动 `detectTextLang(text)` + `langDirToCode(refLang)`, 一键跨语种 |
+| **AI 回复后自动连播** | ⚠️ 需手动逐句点击 | ✅ 浮动手动按钮 + 自动队列 + 跳过 `waiting` 状态防卡死 |
+| **AI 不输出 `[TTSVoice:角色]` 标签** | ❌ 无法合成, 需要在角色卡里改 prompt | ✅ `「...」` 引号自动识别为对白, 无需改 AI 提示词 |
+| **远程 IP 字段被粘了整段 URL** | ❌ 拼出 `http://http://127.0.0.1:3000/:3000`, 全链路 502 | ✅ `sanitizeApiHost` 自动清洗并写回 `localStorage` |
+| **参考音频命名不规范** | ❌ 文件名后半段不是真台词时, GPT-SoVITS 对齐崩坏, 合成变性别 | ✅ 扫描时自动跳过, 控制台 warning 提醒 |
+
+简而言之:
+
+- **上游 = 功能扩张**: 新模式、新 UI、智能电话、偷听、活人感引擎...
+- **本 Fork = 鲁棒性补丁**: 一句话——*"中国 Windows 用户开箱跑通"*。
+
+如果上游接受这些补丁, 我会以 PR 形式提交回去, 这个 Fork 的存在意义就到此结束。
+
+---
+
+## 原作者 README (以下内容来自上游)
 
 这是一个为 **SillyTavern (酒馆)** 量身打造的 **GPT-SoVITS** 深度集成插件。
 
